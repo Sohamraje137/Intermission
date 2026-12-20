@@ -39,9 +39,23 @@ Muting uses the browser tab mute API when available and also mutes video element
 
 Streaming players change their DOM often, so selectors may need maintenance. Debug logging in the popup prints signal types and scores only; it does not print page text or URLs.
 
-## Safari packaging
+## Run locally in Safari on Mac
 
-The web extension code is Manifest V3. Safari packaging still needs an Xcode containing app on macOS, using Apple's Safari web extension packager/converter. The generated Xcode project should be reviewed like code: no extra entitlements, no network code in the native wrapper, and no third-party dependencies.
+Build a clean local package:
+
+```sh
+sh scripts/package-safari-macos.sh
+```
+
+Then load `dist/intermission-safari-extension.zip` or the generated folder with Safari > Settings > Developer > Add Temporary Extension. Safari removes temporary extensions after 24 hours or when Safari quits.
+
+For a persistent local app build with Xcode:
+
+```sh
+sh scripts/package-safari-macos.sh --xcode
+```
+
+Full steps are in `docs/safari-macos-local.md`. The generated Xcode project should be reviewed like code: no extra entitlements, no network code in the native wrapper, and no third-party dependencies.
 
 ## Origin
 

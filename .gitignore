@@ -2,3 +2,5 @@
 *.zip
 DerivedData/
 build/
+dist/
+safari-macos/
