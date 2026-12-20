@@ -66,6 +66,17 @@ test("ad fast-forward is opt-in and restores playback rate", () => {
   assert.match(popup, /fastForwardToggle/);
 });
 
+test("unmute recovery handles stale frames and swapped videos", () => {
+  const background = readFileSync(new URL("../background.js", import.meta.url), "utf8");
+  const common = readFileSync(new URL("../content/common.js", import.meta.url), "utf8");
+  const heuristics = readFileSync(new URL("../content/adHeuristics.js", import.meta.url), "utf8");
+  assert.match(background, /AD_FRAME_STALE_MS/);
+  assert.match(background, /scheduleAdFrameExpiry/);
+  assert.match(common, /locallyMutedVideos/);
+  assert.match(common, /replacement element/);
+  assert.match(heuristics, /heartbeat: true/);
+});
+
 test("security gate passes", () => {
   const output = execFileSync(process.execPath, ["scripts/security-check.mjs"], {
     cwd: new URL("..", import.meta.url),

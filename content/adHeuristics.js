@@ -106,6 +106,7 @@
     let lastHits = []; // signal types only; never page text, URLs, or element data
     let belowSince = null; // timestamp when the score first dropped below threshold
     let adStartedAt = 0;
+    let lastHeartbeatAt = 0;
     let suppressed = false; // set after the failsafe fires, until the signal clears once
     let lastScanAt = 0;
     let scanTimer = null;
@@ -281,6 +282,10 @@
       // consecutive ads in one break.
       if (score >= onThreshold) {
         belowSince = null;
+        if (Date.now() - lastHeartbeatAt >= 5000) {
+          lastHeartbeatAt = Date.now();
+          reportAdState(true, { score, heartbeat: true }, siteKey);
+        }
       } else {
         const now = Date.now();
         if (belowSince === null) belowSince = now;

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Intermission",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Mutes streaming ad breaks locally, then restores sound when the show resumes.",
   "homepage_url": "https://github.com/Sohamraje137/Intermission",
   "permissions": [

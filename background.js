@@ -134,6 +134,7 @@ function cleanDetail(detail) {
   const clean = {};
   if (Number.isFinite(detail.score)) clean.score = Math.max(0, Math.min(20, detail.score));
   if (detail.initial === true) clean.initial = true;
+  if (detail.heartbeat === true) clean.heartbeat = true;
   if (typeof detail.reason === "string") clean.reason = detail.reason.slice(0, 40);
   return Object.keys(clean).length ? clean : null;
 }
@@ -240,18 +241,53 @@ async function applyAdStateNow(tabId, isAd) {
   }
 }
 
+const AD_FRAME_STALE_MS = 15000;
+const adFrameExpiryTimers = new Map();
+
+function pruneAdFrames(frames, now) {
+  const next = {};
+  for (const [frameId, ts] of Object.entries(frames || {})) {
+    // Older versions stored true instead of a timestamp. Treat those as
+    // stale so an upgraded extension cannot stay muted forever.
+    if (Number.isFinite(ts) && now - ts <= AD_FRAME_STALE_MS) next[frameId] = ts;
+  }
+  return next;
+}
+
+function scheduleAdFrameExpiry(tabId) {
+  if (adFrameExpiryTimers.has(tabId)) clearTimeout(adFrameExpiryTimers.get(tabId));
+  const timer = setTimeout(async () => {
+    adFrameExpiryTimers.delete(tabId);
+    let anyAd = false;
+    await updateStorage("session", "adFrames", (all) => {
+      const next = { ...(all || {}) };
+      const frames = pruneAdFrames(next[tabId], Date.now());
+      anyAd = Object.keys(frames).length > 0;
+      if (anyAd) next[tabId] = frames;
+      else delete next[tabId];
+      return next;
+    });
+    if (anyAd) scheduleAdFrameExpiry(tabId);
+    else await applyAdState(tabId, false);
+  }, AD_FRAME_STALE_MS + 1000);
+  adFrameExpiryTimers.set(tabId, timer);
+}
+
 function trackFrameAdState(tabId, frameId, isAd) {
   let result = !!isAd;
   return updateStorage("session", "adFrames", (all) => {
     const next = { ...(all || {}) };
-    const frames = { ...(next[tabId] || {}) };
-    if (isAd) frames[frameId] = true;
+    const frames = pruneAdFrames(next[tabId], Date.now());
+    if (isAd) frames[frameId] = Date.now();
     else delete frames[frameId];
     result = Object.keys(frames).length > 0;
     if (result) next[tabId] = frames;
     else delete next[tabId];
     return next;
-  }).then(() => result);
+  }).then(() => {
+    if (result) scheduleAdFrameExpiry(tabId);
+    return result;
+  });
 }
 
 async function setManualMute(tabId, muted) {
@@ -285,7 +321,7 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
       await setTabState(tabId, { site: message.site, isAd: anyAd, detail, ts });
     });
 
-    if (!(detail && detail.initial && !message.isAd)) {
+    if (!(detail && ((detail.initial && !message.isAd) || detail.heartbeat))) {
       appendLog({ site: message.site, isAd: message.isAd, ts });
     }
     return false;

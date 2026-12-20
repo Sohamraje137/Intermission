@@ -15,6 +15,7 @@
   // We remember each element's prior mute state and only restore elements we
   // muted ourselves, so a user's own mute is never undone by an ad ending.
   const locallyMuted = new WeakMap();
+  const locallyMutedVideos = new Set();
   const priorPlaybackRates = new WeakMap();
   let localMuteActive = false;
   let localMuteTimer = null;
@@ -80,6 +81,7 @@
     const clean = {};
     if (Number.isFinite(detail.score)) clean.score = Math.max(0, Math.min(20, detail.score));
     if (detail.initial === true) clean.initial = true;
+    if (detail.heartbeat === true) clean.heartbeat = true;
     if (typeof detail.reason === "string") clean.reason = detail.reason.slice(0, 40);
     return Object.keys(clean).length ? clean : null;
   }
@@ -135,6 +137,7 @@
     if (!localMuteActive) return;
     for (const video of collectVideos()) {
       if (!locallyMuted.has(video)) locallyMuted.set(video, !!video.muted);
+      locallyMutedVideos.add(video);
       if (!video.muted) video.muted = true;
       if (settings.fastForwardAds) {
         if (!priorPlaybackRates.has(video)) {
@@ -161,13 +164,23 @@
       localMuteTimer = setInterval(applyLocalMute, 250);
       return;
     }
-    for (const video of collectVideos()) {
+    const currentVideos = collectVideos();
+    const hadUnmutedVideo = [...locallyMutedVideos].some(
+      (video) => locallyMuted.get(video) === false,
+    );
+    for (const video of new Set([...currentVideos, ...locallyMutedVideos])) {
       restorePlaybackRate(video);
       if (locallyMuted.has(video)) {
         video.muted = locallyMuted.get(video);
         locallyMuted.delete(video);
+      } else if (hadUnmutedVideo && currentVideos.includes(video) && video.muted) {
+        // Some players swap in a new muted video element when the show
+        // resumes. If the ad started from an unmuted show, restore sound on
+        // the replacement element too.
+        video.muted = false;
       }
     }
+    locallyMutedVideos.clear();
   }
 
   window.addEventListener("pagehide", () => setLocalAdMute(false), { once: true });
