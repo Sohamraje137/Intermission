@@ -1,52 +1,66 @@
-// Shared helpers available to every content script (loaded first in manifest.json).
-//
-// Settings are cached in memory and kept fresh via storage.onChanged, so the
-// hot paths (mutation observers, polling) never do an async storage read.
+// Shared helpers for every content script. Local only: settings come from
+// extension storage, ad state goes to the background script, and the video
+// element fallback mutes media in this frame. No network APIs are used here.
 (function () {
+  const api = globalThis.browser || globalThis.chrome;
   const HOST = location.hostname;
   const IS_TOP = window.top === window;
-  const SETTINGS_DEFAULTS = { enabledSites: {}, debug: false, autoSkipYoutube: true };
-  const settings = { ...SETTINGS_DEFAULTS };
+  const settings = { enabledSites: {}, debug: false };
   const readyCallbacks = [];
+  const changeListeners = [];
   let ready = false;
 
-  // After the extension is reloaded/updated, orphaned content scripts keep
-  // running but every chrome.* call throws. Detect that so they go quiet.
+  // Local video mute fallback for Safari builds where tab muting is limited.
+  // We remember each element's prior mute state and only restore elements we
+  // muted ourselves, so a user's own mute is never undone by an ad ending.
+  const locallyMuted = new WeakMap();
+  let localMuteActive = false;
+  let localMuteTimer = null;
+
   function contextAlive() {
     try {
-      return !!(chrome.runtime && chrome.runtime.id);
+      return !!(api && api.runtime && api.runtime.id);
     } catch (e) {
       return false;
     }
   }
 
   function applyStored(stored) {
-    if (stored.enabledSites) settings.enabledSites = stored.enabledSites;
+    if (!stored || typeof stored !== "object") return;
+    if (stored.enabledSites && typeof stored.enabledSites === "object") {
+      settings.enabledSites = stored.enabledSites;
+    }
     if (stored.debug !== undefined) settings.debug = !!stored.debug;
-    if (stored.autoSkipYoutube !== undefined) settings.autoSkipYoutube = !!stored.autoSkipYoutube;
+  }
+
+  function finishReady() {
+    if (ready) return;
+    ready = true;
+    readyCallbacks.splice(0).forEach((cb) => cb());
   }
 
   try {
-    chrome.storage.local.get(["enabledSites", "debug", "autoSkipYoutube"], (stored) => {
+    const maybePromise = api.storage.local.get(["enabledSites", "debug"], (stored) => {
       applyStored(stored || {});
-      ready = true;
-      readyCallbacks.splice(0).forEach((cb) => cb());
+      finishReady();
     });
-    chrome.storage.onChanged.addListener((changes, area) => {
+    if (maybePromise && typeof maybePromise.then === "function") {
+      maybePromise.then((stored) => {
+        applyStored(stored || {});
+        finishReady();
+      }, finishReady);
+    }
+    api.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
       const next = {};
-      for (const key of ["enabledSites", "debug", "autoSkipYoutube"]) {
-        if (changes[key]) next[key] = changes[key].newValue;
-      }
+      if (changes.enabledSites) next.enabledSites = changes.enabledSites.newValue || {};
+      if (changes.debug) next.debug = changes.debug.newValue;
       applyStored(next);
-      // A key removed from storage reverts to its default.
-      if (changes.enabledSites && !changes.enabledSites.newValue) settings.enabledSites = {};
-      settings.changeListeners.forEach((cb) => cb());
+      changeListeners.forEach((cb) => cb());
     });
   } catch (e) {
-    // Context already invalidated.
+    finishReady();
   }
-  settings.changeListeners = [];
 
   function onReady(cb) {
     if (ready) cb();
@@ -54,23 +68,32 @@
   }
 
   function onSettingsChange(cb) {
-    settings.changeListeners.push(cb);
+    changeListeners.push(cb);
+  }
+
+  function cleanDetail(detail) {
+    if (!detail || typeof detail !== "object") return null;
+    const clean = {};
+    if (Number.isFinite(detail.score)) clean.score = Math.max(0, Math.min(20, detail.score));
+    if (detail.initial === true) clean.initial = true;
+    if (typeof detail.reason === "string") clean.reason = detail.reason.slice(0, 40);
+    return Object.keys(clean).length ? clean : null;
   }
 
   function reportAdState(isAd, detail, siteKey) {
     if (!contextAlive()) return;
     try {
-      chrome.runtime.sendMessage({
+      const result = api.runtime.sendMessage({
         type: "AD_STATE",
         site: siteKey,
-        host: HOST,
         isTop: IS_TOP,
-        isAd,
-        detail: detail || null,
+        isAd: !!isAd,
+        detail: cleanDetail(detail),
         ts: Date.now(),
       });
+      if (result && typeof result.catch === "function") result.catch(() => {});
     } catch (e) {
-      // Extension context can be invalidated on page navigation; ignore.
+      // Extension context can be invalidated on navigation or reload.
     }
   }
 
@@ -78,24 +101,59 @@
     if (settings.debug) console.log(`[Intermission:${HOST}]`, ...args);
   }
 
-  // Synchronous: reads the in-memory cache. Treat a site as enabled until the
-  // user explicitly turns it off.
   function isSiteEnabled(siteKey) {
     return settings.enabledSites[siteKey] !== false;
   }
 
-  function isAutoSkipEnabled() {
-    return settings.autoSkipYoutube !== false;
+  function collectVideos() {
+    const videos = new Set(document.querySelectorAll("video"));
+    // Players sometimes place media inside open shadow roots.
+    for (const el of document.querySelectorAll("*")) {
+      if (el.shadowRoot) {
+        el.shadowRoot.querySelectorAll("video").forEach((video) => videos.add(video));
+      }
+    }
+    return [...videos];
   }
+
+  function applyLocalMute() {
+    if (!localMuteActive) return;
+    for (const video of collectVideos()) {
+      if (!locallyMuted.has(video)) locallyMuted.set(video, !!video.muted);
+      if (!video.muted) video.muted = true;
+    }
+  }
+
+  function setLocalAdMute(isAd) {
+    localMuteActive = !!isAd;
+    if (localMuteTimer !== null) {
+      clearInterval(localMuteTimer);
+      localMuteTimer = null;
+    }
+    if (localMuteActive) {
+      applyLocalMute();
+      // Some players swap or unmute the element during an ad break.
+      localMuteTimer = setInterval(applyLocalMute, 500);
+      return;
+    }
+    for (const video of collectVideos()) {
+      if (locallyMuted.has(video)) {
+        video.muted = locallyMuted.get(video);
+        locallyMuted.delete(video);
+      }
+    }
+  }
+
+  window.addEventListener("pagehide", () => setLocalAdMute(false), { once: true });
 
   window.IntermissionCommon = {
     reportAdState,
     debugLog,
     isSiteEnabled,
-    isAutoSkipEnabled,
     onReady,
     onSettingsChange,
     contextAlive,
+    setLocalAdMute,
     HOST,
     IS_TOP,
   };

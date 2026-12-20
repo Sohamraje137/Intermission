@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <title>Intermission</title>
@@ -23,15 +23,6 @@
 
     <section class="sites">
       <h2 class="section-label">Sites</h2>
-
-      <label class="site-row">
-        <span>YouTube</span>
-        <span class="switch">
-          <input type="checkbox" data-site="youtube" />
-          <span class="switch-track"><span class="switch-thumb"></span></span>
-        </span>
-      </label>
-
       <label class="site-row">
         <span>Hulu</span>
         <span class="switch">
@@ -39,7 +30,6 @@
           <span class="switch-track"><span class="switch-thumb"></span></span>
         </span>
       </label>
-
       <label class="site-row">
         <span>Disney+</span>
         <span class="switch">
@@ -47,7 +37,6 @@
           <span class="switch-track"><span class="switch-thumb"></span></span>
         </span>
       </label>
-
       <label class="site-row">
         <span>Peacock</span>
         <span class="switch">
@@ -55,11 +44,24 @@
           <span class="switch-track"><span class="switch-thumb"></span></span>
         </span>
       </label>
-
       <label class="site-row">
         <span>Max / HBO Max</span>
         <span class="switch">
-          <input type="checkbox" data-site="hbomax" />
+          <input type="checkbox" data-site="max" />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+        </span>
+      </label>
+      <label class="site-row">
+        <span>Netflix</span>
+        <span class="switch">
+          <input type="checkbox" data-site="netflix" />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+        </span>
+      </label>
+      <label class="site-row">
+        <span>Prime Video</span>
+        <span class="switch">
+          <input type="checkbox" data-site="primevideo" />
           <span class="switch-track"><span class="switch-thumb"></span></span>
         </span>
       </label>
@@ -67,7 +69,6 @@
 
     <details class="advanced">
       <summary>Advanced</summary>
-
       <label class="site-row debug-row">
         <span>Debug logging</span>
         <span class="switch">
@@ -75,17 +76,6 @@
           <span class="switch-track"><span class="switch-thumb"></span></span>
         </span>
       </label>
-
-      <label class="site-row debug-row">
-        <span>Auto-skip YouTube ads</span>
-        <span class="switch">
-          <input type="checkbox" id="autoSkipToggle" />
-          <span class="switch-track"><span class="switch-thumb"></span></span>
-        </span>
-      </label>
-
-      <button id="diagButton" class="btn-outline">Copy diagnostic (during an ad)</button>
-
       <h2 class="section-label">Recent activity</h2>
       <div id="log" class="log"></div>
     </details>

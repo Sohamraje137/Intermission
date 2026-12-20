@@ -1,7 +1,12 @@
+// DISABLED: YouTube support is intentionally off in this fork.
+// This file is retained for reference only. It is not listed in
+// manifest.json, has no host permission, and returns immediately if loaded.
+// Do not enable it without removing the old debugger-based skip flow first.
 // YouTube exposes a reliable ad-state class on the player element, so this
 // detector is precise and doesn't need the heuristic scoring used for the
 // other platforms. It also clicks the "Skip" button as soon as it is usable.
 (function () {
+  return; // Disabled in this fork. See header above.
   const { reportAdState, debugLog, isSiteEnabled, isAutoSkipEnabled, onReady, onSettingsChange, contextAlive } =
     window.IntermissionCommon;
   const SITE_KEY = "youtube";

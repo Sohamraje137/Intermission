@@ -1,16 +1,13 @@
-// Peacock: site-specific signals only. The shared text patterns and class/test-id
-// token detection live in adHeuristics.js. Selectors here are best-effort
-// guesses (the player markup is minified and changes); turn on "debug" in the
-// popup and watch the console during a real ad break to see which signals fire.
+// Peacock: ad test ids plus the countdown element observed during breaks.
+// The countdown alone is weaker than an explicit ad marker because countdown
+// UI can also appear around episode transitions, so it contributes one point
+// and needs another shared signal before muting.
 (function () {
   window.IntermissionHeuristics.start("peacock", {
     selectors: [
       '[data-testid^="ad-"]',
       '[data-testid$="-ad"]',
-      // Inferred from a diagnostic copied during an ad: the only visible text
-      // was a bare number, and this test id exists. Unconfirmed; if it also
-      // appears outside ad breaks (e.g. a next-episode countdown), narrow it.
-      '[data-testid="countdown"]',
+      { selector: '[data-testid="countdown"]', requireText: true, weight: 1 },
     ],
     iframeHints: ["doubleclick.net", "imasdk.googleapis.com", "freewheel", "fwmrm.net"],
   });

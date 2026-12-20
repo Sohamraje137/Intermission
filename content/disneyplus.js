@@ -1,10 +1,16 @@
-// Disney+: site-specific signals only. The shared text patterns and class/test-id
-// token detection live in adHeuristics.js. Selectors here are best-effort
-// guesses (the player markup is minified and changes); turn on "debug" in the
-// popup and watch the console during a real ad break to see which signals fire.
+// Disney+: curated player signals plus the shared ad-label/token detector.
+// Disney player markup is minified and changes, so keep several independent
+// signals rather than relying on one class name.
 (function () {
   window.IntermissionHeuristics.start("disneyplus", {
-    selectors: ['[data-testid^="ad-"]', '[data-testid$="-ad"]'],
+    selectors: [
+      '[data-testid="ad-badge"]',
+      '[data-testid="ad-countdown"]',
+      '[data-testid^="ad-"]',
+      '[data-testid$="-ad"]',
+      '[aria-label^="Ad "]',
+      '[aria-label^="Advertisement"]',
+    ],
     iframeHints: ["doubleclick.net", "imasdk.googleapis.com"],
   });
 })();

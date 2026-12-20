@@ -1,13 +1,11 @@
-// Generic ad-break detector for platforms with no stable public hook
-// (Hulu, Disney+, Peacock, HBO Max/Max). These players obfuscate and change
-// their markup regularly, so instead of hard-coding one selector, we score
-// several weak signals and combine them. Every signal that fires is logged
-// via debugLog (enable "debug" in the popup) so selectors/weights can be
-// tuned against what you actually see during a real ad break.
+// Generic local DOM ad-break detector for Hulu, Disney+, Peacock, Max,
+// Netflix, and Prime Video. Players change markup regularly, so curated
+// selectors are combined with short ad-label text and class/test-id tokens.
+// Debug logs contain signal types and scores only, never page text or URLs.
 //
 // Call window.IntermissionHeuristics.start(siteKey, config) from a per-site file.
 (function () {
-  const { reportAdState, debugLog, isSiteEnabled, onReady, onSettingsChange, contextAlive, IS_TOP } =
+  const { reportAdState, debugLog, isSiteEnabled, onReady, onSettingsChange, contextAlive, setLocalAdMute, IS_TOP } =
     window.IntermissionCommon;
 
   // Text shown by ad badges/countdowns. Deliberately not anchored to the end
@@ -105,7 +103,7 @@
     }
 
     let adActive = false;
-    let lastHits = []; // signals behind the most recent score, shown in the diagnostic
+    let lastHits = []; // signal types only; never page text, URLs, or element data
     let belowSince = null; // timestamp when the score first dropped below threshold
     let adStartedAt = 0;
     let suppressed = false; // set after the failsafe fires, until the signal clears once
@@ -117,18 +115,28 @@
       const hits = [];
       const roots = collectRoots();
 
-      // 1. Site-specific selectors (curated, so strongest weight).
-      for (const sel of selectors) {
+      // 1. Site-specific selectors (curated, so strongest weight). A selector
+      // may be a string or { selector, requireText, weight } for timer nodes
+      // that remain in the DOM while empty outside an ad break.
+      for (const entry of selectors) {
+        const sel = typeof entry === "string" ? entry : entry.selector;
+        const requireText = typeof entry === "object" && entry.requireText;
+        const weight = typeof entry === "object" && Number.isFinite(entry.weight) ? entry.weight : 2;
         for (const root of roots) {
-          let matched = null;
+          let candidates = [];
           try {
-            matched = root.querySelector(sel);
+            candidates = root.querySelectorAll(sel);
           } catch (e) {
             break;
           }
-          if (matched && isVisible(matched) && !isExcluded(matched, true)) {
-            score += 2;
-            hits.push(`selector:${sel}`);
+          const matched = [...candidates].find((el) =>
+            isVisible(el) &&
+            !isExcluded(el, true) &&
+            (!requireText || (el.textContent || "").trim().length > 0)
+          );
+          if (matched) {
+            score += weight;
+            hits.push("selector");
             break;
           }
         }
@@ -164,7 +172,7 @@
       }
       if (textHit) {
         score += 2;
-        hits.push(`text:"${textHit}"`);
+        hits.push("text");
       }
 
       // 3. Class / test-id tokens that look like an ad UI element (weight 1,
@@ -185,7 +193,7 @@
           if (!tokenSignalsAd(haystack) && !idMatch) continue;
           if (!isVisible(el) || isExcluded(el)) continue;
           idHit = idMatch;
-          tokenHit = haystack.trim().slice(0, 60);
+          tokenHit = true;
           break;
         }
         if (tokenHit) break;
@@ -193,7 +201,7 @@
       if (tokenHit) {
         // An explicit "ad" test-id segment is as strong as a curated selector.
         score += idHit ? 2 : 1;
-        hits.push(`token:${tokenHit}`);
+        hits.push("token");
       }
 
       // 4. Large visible ad-tech iframes (1x1 trackers are everywhere and
@@ -205,7 +213,7 @@
           const rect = frame.getBoundingClientRect();
           if (rect.width < 200 || rect.height < 100 || !isVisible(frame)) continue;
           score += 1;
-          hits.push(`iframe:${src.slice(0, 60)}`);
+          hits.push("iframe");
           break;
         }
       }
@@ -220,6 +228,7 @@
       adStartedAt = isAd ? Date.now() : 0;
       belowSince = null;
       debugLog(isAd ? "AD START" : "AD END", detail);
+      setLocalAdMute(isAd);
       reportAdState(isAd, detail, siteKey);
     }
 
@@ -233,6 +242,7 @@
       if (!isSiteEnabled(siteKey)) {
         // Turned off in the popup mid-ad: release the mute.
         if (adActive) setAd(false, { reason: "site disabled" });
+        else setLocalAdMute(false);
         return;
       }
 
@@ -247,6 +257,7 @@
         adActive = score >= onThreshold;
         if (adActive) adStartedAt = Date.now();
         debugLog("initial state", { score, isAd: adActive });
+        setLocalAdMute(adActive);
         if (IS_TOP || adActive) reportAdState(adActive, { score, initial: true }, siteKey);
         return;
       }
@@ -260,7 +271,7 @@
       if (Date.now() - adStartedAt > maxAdMs) {
         debugLog("ad signal stuck on; releasing mute", lastHits);
         suppressed = true;
-        setAd(false, { reason: "failsafe timeout", hits: lastHits });
+        setAd(false, { reason: "failsafe timeout", score });
         return;
       }
 
@@ -282,98 +293,6 @@
       const wait = Math.max(0, minScanGapMs - (Date.now() - lastScanAt));
       scanTimer = setTimeout(evaluate, wait);
     }
-
-    // "Copy diagnostic" in the popup asks every frame for a snapshot of what
-    // it can see, so the detector can be tuned against a real ad break.
-    function snapshot() {
-      const texts = new Set();
-      const tokens = [];
-      for (const root of collectRoots()) {
-        const walker = document.createTreeWalker(
-          root === document ? document.body || document.documentElement : root,
-          NodeFilter.SHOW_TEXT
-        );
-        let node;
-        while ((node = walker.nextNode()) && texts.size < 120) {
-          const t = (node.nodeValue || "").trim();
-          if (t && t.length <= 40 && node.parentElement && isVisible(node.parentElement)) texts.add(t);
-        }
-        for (const el of root.querySelectorAll(CLASS_PREFILTER + ", " + ATTR_PREFILTER)) {
-          if (tokens.length >= 40) break;
-          if (!isVisible(el)) continue;
-          tokens.push({
-            tag: el.tagName,
-            cls: String(el.className).slice(0, 120),
-            testid: el.getAttribute("data-testid"),
-            auto: el.getAttribute("data-automationid"),
-            label: el.getAttribute("aria-label"),
-            text: (el.textContent || "").trim().slice(0, 40),
-          });
-        }
-      }
-      const testIds = new Set();
-      const hiddenTexts = new Set();
-      for (const root of collectRoots()) {
-        for (const el of root.querySelectorAll("[data-testid], [data-automationid], [data-uia]")) {
-          if (testIds.size >= 200) break;
-          testIds.add(el.getAttribute("data-testid") || el.getAttribute("data-automationid") || el.getAttribute("data-uia"));
-        }
-        // Short text that exists in the DOM but is faded/hidden (player
-        // controls usually auto-hide, which would hide the ad label too).
-        const walker = document.createTreeWalker(
-          root === document ? document.body || document.documentElement : root,
-          NodeFilter.SHOW_TEXT
-        );
-        let node;
-        while ((node = walker.nextNode()) && hiddenTexts.size < 80) {
-          const t = (node.nodeValue || "").trim();
-          if (t && t.length <= 40 && node.parentElement && !texts.has(t)) hiddenTexts.add(t);
-        }
-      }
-      const testIdTexts = {};
-      for (const root of collectRoots()) {
-        for (const el of root.querySelectorAll("[data-testid]")) {
-          const t = (el.textContent || "").trim();
-          if (t && t.length <= 40 && Object.keys(testIdTexts).length < 60) {
-            testIdTexts[el.getAttribute("data-testid")] = { text: t, visible: isVisible(el) };
-          }
-        }
-      }
-      return {
-        testIdTexts,
-        title: document.title,
-        testIds: [...testIds],
-        hiddenShortTexts: [...hiddenTexts],
-        url: location.href,
-        isTop: IS_TOP,
-        frameSize: [innerWidth, innerHeight],
-        adActive,
-        score: scoreOnce(),
-        signalsFired: lastHits,
-        videos: [...document.querySelectorAll("video")].map((v) => ({
-          paused: v.paused,
-          rate: v.playbackRate,
-          readyState: v.readyState,
-          src: (v.currentSrc || v.src || "").slice(0, 80),
-          cls: String(v.className).slice(0, 60),
-          parentCls: String(v.parentElement && v.parentElement.className).slice(0, 80),
-          t: Math.round(v.currentTime),
-          dur: v.duration,
-          muted: v.muted,
-          rect: [Math.round(v.getBoundingClientRect().width), Math.round(v.getBoundingClientRect().height)],
-        })),
-        iframes: [...document.querySelectorAll("iframe")].map((f) => (f.getAttribute("src") || "").slice(0, 100)),
-        visibleShortTexts: [...texts],
-        adLikeElements: tokens,
-      };
-    }
-    try {
-      chrome.runtime.onMessage.addListener((message) => {
-        if (message && message.type === "DIAGNOSE") {
-          chrome.runtime.sendMessage({ type: "DIAG_RESULT", snapshot: snapshot() });
-        }
-      });
-    } catch (e) {}
 
     onReady(() => {
       const observer = new MutationObserver(scheduleScan);

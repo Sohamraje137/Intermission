@@ -1,120 +1,95 @@
+// Intermission background script.
+//
+// Security model: no network calls, no remote code, no native messaging, and
+// no externally connectable pages. Content scripts may only report ad state
+// for their own supported site. DOM input can therefore affect mute state
+// only; it cannot trigger navigation, downloads, clicks, or data access.
+const api = globalThis.browser || globalThis.chrome;
 const MAX_LOG_ENTRIES = 50;
+const SITE_KEYS = new Set(["hulu", "disneyplus", "peacock", "max", "netflix", "primevideo"]);
+const HOST_KEYS = [
+  [/(^|\.)hulu\.com$/, "hulu"],
+  [/(^|\.)disneyplus\.com$/, "disneyplus"],
+  [/(^|\.)peacocktv\.com$/, "peacock"],
+  [/(^|\.)(max|hbomax)\.com$/, "max"],
+  [/(^|\.)netflix\.com$/, "netflix"],
+  [/(^|\.)primevideo\.com$/, "primevideo"],
+  [/(^|\.)amazon\.com$/, "primevideo"],
+];
 
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.storage.local.get(["enabledSites", "debug"], (stored) => {
-    const defaults = {};
-    if (!stored.enabledSites) {
-      defaults.enabledSites = {
-        youtube: true,
-        hulu: true,
-        disneyplus: true,
-        peacock: true,
-        hbomax: true,
-      };
+function storageArea(name) {
+  return (api.storage && api.storage[name]) || api.storage.local;
+}
+
+function storageGet(areaName, keys) {
+  return new Promise((resolve) => {
+    try {
+      const result = storageArea(areaName).get(keys, (data) => {
+        void api.runtime.lastError;
+        resolve(data || {});
+      });
+      if (result && typeof result.then === "function") {
+        result.then((data) => resolve(data || {}), () => resolve({}));
+      }
+    } catch (e) {
+      resolve({});
     }
-    if (stored.debug === undefined) defaults.debug = false;
-    if (Object.keys(defaults).length) chrome.storage.local.set(defaults);
   });
-});
+}
 
-// chrome.storage read-modify-write is not atomic. Two messages arriving close
-// together (e.g. initial report + ad start) would both read the old value and
-// the later write would clobber the earlier one, so every update to a given
-// key goes through one promise chain.
+function storageSet(areaName, values) {
+  return new Promise((resolve) => {
+    try {
+      const result = storageArea(areaName).set(values, () => {
+        void api.runtime.lastError;
+        resolve();
+      });
+      if (result && typeof result.then === "function") result.then(resolve, resolve);
+    } catch (e) {
+      resolve();
+    }
+  });
+}
+
+// Serialize read-modify-write updates so close-together messages cannot
+// clobber each other's tab state.
 let storageQueue = Promise.resolve();
-function updateStorage(area, key, mutate) {
+function updateStorage(areaName, key, mutate) {
   storageQueue = storageQueue
-    .then(
-      () =>
-        new Promise((resolve) => {
-          chrome.storage[area].get([key], (data) => {
-            const next = mutate(data[key]);
-            if (next === undefined) return resolve();
-            chrome.storage[area].set({ [key]: next }, resolve);
-          });
-        })
-    )
+    .then(async () => {
+      const data = await storageGet(areaName, [key]);
+      const next = mutate(data[key]);
+      if (next !== undefined) await storageSet(areaName, { [key]: next });
+    })
     .catch(() => {});
   return storageQueue;
 }
 
 function appendLog(entry) {
-  updateStorage("local", "adMuteLog", (log) => {
-    const next = (log || []).concat(entry);
+  return updateStorage("local", "adMuteLog", (log) => {
+    const next = (Array.isArray(log) ? log : []).concat(entry);
     while (next.length > MAX_LOG_ENTRIES) next.shift();
     return next;
   });
 }
 
-// Per-tab "what's happening right now" state, so the popup can show a live
-// status instead of only a historical log. Lives in session storage (not
-// local) since it's only meaningful for the current browsing session.
 function setTabState(tabId, state) {
-  updateStorage("session", "tabState", (tabState) => ({ ...(tabState || {}), [tabId]: state }));
+  return updateStorage("session", "tabState", (tabState) => ({
+    ...(tabState || {}),
+    [tabId]: state,
+  }));
 }
 
 function clearTabState(tabId) {
-  updateStorage("session", "tabState", (tabState) => {
+  return updateStorage("session", "tabState", (tabState) => {
     if (!tabState || !(tabId in tabState)) return undefined;
-    const updated = { ...tabState };
-    delete updated[tabId];
-    return updated;
-  });
-}
-
-// Tabs that *we* muted for an ad. We only unmute those, so a tab the user had
-// muted themselves stays muted after the ad ends. Also lets us release the
-// mute if the tab navigates away from a supported site mid-ad (the content
-// script that would have reported "ad over" is gone by then).
-function markMutedByUs(tabId, value) {
-  return updateStorage("session", "mutedByUs", (map) => {
-    const next = { ...(map || {}) };
-    if (value) next[tabId] = true;
-    else delete next[tabId];
+    const next = { ...tabState };
+    delete next[tabId];
     return next;
   });
 }
 
-function getMutedByUs(tabId) {
-  return new Promise((resolve) => {
-    chrome.storage.session.get(["mutedByUs"], ({ mutedByUs }) => resolve(!!(mutedByUs && mutedByUs[tabId])));
-  });
-}
-
-function setMuted(tabId, muted) {
-  return new Promise((resolve) => {
-    chrome.tabs.update(tabId, { muted }, () => {
-      void chrome.runtime.lastError; // tab may have closed mid-flight
-      resolve();
-    });
-  });
-}
-
-// Serialized so a fast "ad started" / "ad ended" pair can't interleave and
-// leave the tab muted.
-let muteQueue = Promise.resolve();
-function applyAdState(tabId, isAd) {
-  muteQueue = muteQueue.then(() => applyAdStateNow(tabId, isAd)).catch(() => {});
-  return muteQueue;
-}
-
-// Did this extension apply the tab's current mute? Chrome records who muted a
-// tab, which survives extension reloads (our own flag does not). That matters
-// when an earlier build left a tab muted: the flag is gone, but the tab is
-// still muted by us and would otherwise look like a deliberate user mute and
-// stay silent forever.
-function mutedByThisExtension(tab) {
-  const info = tab && tab.mutedInfo;
-  return !!(info && info.muted && info.reason === "extension" && info.extensionId === chrome.runtime.id);
-}
-
-function getFlag(key, tabId) {
-  return new Promise((resolve) =>
-    chrome.storage.session.get([key], (data) => resolve(!!(data[key] && data[key][tabId])))
-  );
-}
-
-function setFlag(key, tabId, value) {
+function setTabFlag(key, tabId, value) {
   return updateStorage("session", key, (map) => {
     const next = { ...(map || {}) };
     if (value) next[tabId] = true;
@@ -123,34 +98,149 @@ function setFlag(key, tabId, value) {
   });
 }
 
-async function applyAdStateNow(tabId, isAd) {
-  const tab = await new Promise((resolve) =>
-    chrome.tabs.get(tabId, (t) => {
-      void chrome.runtime.lastError;
-      resolve(t);
-    })
+async function getTabFlag(key, tabId) {
+  const data = await storageGet("session", [key]);
+  return !!(data[key] && data[key][tabId]);
+}
+
+function siteKeyForUrl(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    const hit = HOST_KEYS.find(([pattern]) => pattern.test(parsed.hostname));
+    if (!hit) return null;
+    if (hit[1] === "primevideo" && /(^|\.)amazon\.com$/.test(parsed.hostname)) {
+      const path = parsed.pathname || "";
+      if (!path.startsWith("/gp/video/") && !path.startsWith("/Amazon-Video/")) return null;
+    }
+    return hit[1];
+  } catch (e) {
+    return null;
+  }
+}
+
+function isExtensionPage(sender) {
+  if (!sender || sender.tab) return false;
+  if (typeof sender.url !== "string") return false;
+  return /^(chrome-extension|safari-web-extension|moz-extension):\/\//.test(sender.url);
+}
+
+function validTabId(tabId) {
+  return Number.isInteger(tabId) && tabId >= 0;
+}
+
+function cleanDetail(detail) {
+  if (!detail || typeof detail !== "object") return null;
+  const clean = {};
+  if (Number.isFinite(detail.score)) clean.score = Math.max(0, Math.min(20, detail.score));
+  if (detail.initial === true) clean.initial = true;
+  if (typeof detail.reason === "string") clean.reason = detail.reason.slice(0, 40);
+  return Object.keys(clean).length ? clean : null;
+}
+
+api.runtime.onInstalled.addListener(async () => {
+  const stored = await storageGet("local", ["enabledSites", "debug"]);
+  const enabledSites = { ...(stored.enabledSites || {}) };
+  let changed = false;
+
+  // Migrate the old internal Max key and drop unsupported sites.
+  if (enabledSites.hbomax !== undefined && enabledSites.max === undefined) {
+    enabledSites.max = enabledSites.hbomax;
+    changed = true;
+  }
+  for (const key of Object.keys(enabledSites)) {
+    if (!SITE_KEYS.has(key)) {
+      delete enabledSites[key];
+      changed = true;
+    }
+  }
+  for (const key of SITE_KEYS) {
+    if (enabledSites[key] === undefined) {
+      enabledSites[key] = true;
+      changed = true;
+    }
+  }
+
+  const values = {};
+  if (changed || !stored.enabledSites) values.enabledSites = enabledSites;
+  if (stored.debug === undefined) values.debug = false;
+  if (Object.keys(values).length) await storageSet("local", values);
+});
+
+function tabsGet(tabId) {
+  return new Promise((resolve) => {
+    try {
+      const result = api.tabs.get(tabId, (tab) => {
+        void api.runtime.lastError;
+        resolve(tab || null);
+      });
+      if (result && typeof result.then === "function") {
+        result.then((tab) => resolve(tab || null), () => resolve(null));
+      }
+    } catch (e) {
+      resolve(null);
+    }
+  });
+}
+
+function tabsUpdateMuted(tabId, muted) {
+  return new Promise((resolve) => {
+    try {
+      const result = api.tabs.update(tabId, { muted }, (tab) => {
+        const failed = !!api.runtime.lastError;
+        resolve(!failed && !!tab);
+      });
+      if (result && typeof result.then === "function") {
+        result.then((tab) => resolve(!!tab), () => resolve(false));
+      }
+    } catch (e) {
+      resolve(false);
+    }
+  });
+}
+
+function mutedByThisExtension(tab) {
+  const info = tab && tab.mutedInfo;
+  return !!(
+    info &&
+    info.muted &&
+    info.reason === "extension" &&
+    info.extensionId === api.runtime.id
   );
+}
+
+let muteQueue = Promise.resolve();
+function applyAdState(tabId, isAd) {
+  muteQueue = muteQueue.then(() => applyAdStateNow(tabId, isAd)).catch(() => {});
+  return muteQueue;
+}
+
+async function applyAdStateNow(tabId, isAd) {
+  const tab = await tabsGet(tabId);
   if (!tab) return;
-  const manual = await getFlag("manualMuted", tabId); // muted via our popup/shortcut on purpose
-  const ours = (await getMutedByUs(tabId)) || (mutedByThisExtension(tab) && !manual);
+
+  const manual = await getTabFlag("manualMuted", tabId);
+  const ours = (await getTabFlag("mutedByUs", tabId)) || (mutedByThisExtension(tab) && !manual);
+  const tabMuted = !!(tab.mutedInfo && tab.mutedInfo.muted);
 
   if (isAd) {
-    if (tab.mutedInfo && tab.mutedInfo.muted) {
-      if (ours) await markMutedByUs(tabId, true);
-      return; // already muted: by the user, or by us for this same ad
+    if (tabMuted) {
+      if (ours) await setTabFlag("mutedByUs", tabId, true);
+      return;
     }
-    await markMutedByUs(tabId, true);
-    await setMuted(tabId, true);
-  } else if (ours && tab.mutedInfo && tab.mutedInfo.muted) {
-    await setMuted(tabId, false);
-    await markMutedByUs(tabId, false);
+    await setTabFlag("mutedByUs", tabId, true);
+    const ok = await tabsUpdateMuted(tabId, true);
+    if (!ok) await setTabFlag("mutedByUs", tabId, false);
+  } else if (ours && tabMuted) {
+    await tabsUpdateMuted(tabId, false);
+    await setTabFlag("mutedByUs", tabId, false);
   } else if (ours) {
-    await markMutedByUs(tabId, false);
+    await setTabFlag("mutedByUs", tabId, false);
   }
 }
 
 function trackFrameAdState(tabId, frameId, isAd) {
-  let result = isAd;
+  let result = !!isAd;
   return updateStorage("session", "adFrames", (all) => {
     const next = { ...(all || {}) };
     const frames = { ...(next[tabId] || {}) };
@@ -163,178 +253,92 @@ function trackFrameAdState(tabId, frameId, isAd) {
   }).then(() => result);
 }
 
-const HOST_KEYS = [
-  [/(^|\.)youtube\.com$/, "youtube"],
-  [/(^|\.)hulu\.com$/, "hulu"],
-  [/(^|\.)disneyplus\.com$/, "disneyplus"],
-  [/(^|\.)peacocktv\.com$/, "peacock"],
-  [/(^|\.)(max|hbomax)\.com$/, "hbomax"],
-];
-function siteKeyForUrl(url) {
-  try {
-    const host = new URL(url).hostname;
-    const hit = HOST_KEYS.find(([re]) => re.test(host));
-    return hit ? hit[1] : null;
-  } catch (e) {
-    return null;
-  }
+async function setManualMute(tabId, muted) {
+  await setTabFlag("manualMuted", tabId, muted);
+  const ok = await tabsUpdateMuted(tabId, muted);
+  if (!ok && muted) await setTabFlag("manualMuted", tabId, false);
+  return ok;
 }
 
-// --- Trusted click on YouTube's Skip button ---------------------------------
-// YouTube ignores synthetic clicks (event.isTrusted === false). The debugger
-// protocol's Input.dispatchMouseEvent produces real input events. We attach
-// only for the moment of the click, so Chrome's "started debugging" infobar
-// is on screen for well under a second.
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+api.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!message || typeof message.type !== "string") return false;
 
-function debuggerCall(fn, ...args) {
-  return new Promise((resolve, reject) => {
-    fn(...args, (result) => {
-      const err = chrome.runtime.lastError;
-      if (err) reject(new Error(err.message));
-      else resolve(result);
-    });
-  });
-}
-
-let trustedClickBusy = false;
-async function trustedClick(tabId) {
-  if (trustedClickBusy) return { ok: false, error: "busy" };
-  trustedClickBusy = true;
-  const target = { tabId };
-  let attached = false;
-  try {
-    await debuggerCall(chrome.debugger.attach.bind(chrome.debugger), target, "1.3");
-    attached = true;
-    await sleep(200); // let the infobar settle before measuring
-    const point = await new Promise((resolve) =>
-      chrome.tabs.sendMessage(tabId, { type: "GET_SKIP_RECT" }, { frameId: 0 }, (r) => {
-        void chrome.runtime.lastError;
-        resolve(r);
-      })
-    );
-    if (!point) return { ok: false, error: "skip button gone" };
-    const send = (type, extra) =>
-      debuggerCall(chrome.debugger.sendCommand.bind(chrome.debugger), target, "Input.dispatchMouseEvent", {
-        type,
-        x: point.x,
-        y: point.y,
-        ...extra,
-      });
-    await send("mouseMoved", {});
-    await send("mousePressed", { button: "left", buttons: 1, clickCount: 1 });
-    await send("mouseReleased", { button: "left", buttons: 0, clickCount: 1 });
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, error: String(e.message || e) };
-  } finally {
-    if (attached) {
-      await sleep(100);
-      chrome.debugger.detach(target, () => void chrome.runtime.lastError);
+  if (message.type === "AD_STATE") {
+    const tabId = sender && sender.tab && sender.tab.id;
+    const senderSite = siteKeyForUrl(sender && sender.url);
+    if (
+      !validTabId(tabId) ||
+      !SITE_KEYS.has(message.site) ||
+      senderSite !== message.site ||
+      typeof message.isAd !== "boolean"
+    ) {
+      return false;
     }
-    trustedClickBusy = false;
+
+    const frameId = Number.isInteger(sender.frameId) ? sender.frameId : 0;
+    const detail = cleanDetail(message.detail);
+    const ts = Number.isFinite(message.ts) ? message.ts : Date.now();
+
+    trackFrameAdState(tabId, frameId, message.isAd).then(async (anyAd) => {
+      await applyAdState(tabId, anyAd);
+      await setTabState(tabId, { site: message.site, isAd: anyAd, detail, ts });
+    });
+
+    if (!(detail && detail.initial && !message.isAd)) {
+      appendLog({ site: message.site, isAd: message.isAd, ts });
+    }
+    return false;
   }
-}
 
-// A mute the user asked for (popup button / shortcut) must survive ad-end
-// unmuting, so flag it; unmuting it again clears the flag.
-function setManualMute(tabId, muted) {
-  return setFlag("manualMuted", tabId, muted).then(() => setMuted(tabId, muted));
-}
-
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "MANUAL_MUTE") {
-    setManualMute(message.tabId, message.muted).then(() => sendResponse({ ok: true }));
-    return true;
-  }
-});
-
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message.type === "TRUSTED_CLICK" && sender.tab) {
-    trustedClick(sender.tab.id).then(sendResponse);
-    return true; // async response
-  }
-});
-
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message.type === "AD_STATE" && sender.tab) {
-    const tabId = sender.tab.id;
-
-    // The player may live in a sub-frame: the tab counts as "in an ad" while
-    // any frame says so.
-    trackFrameAdState(tabId, sender.frameId, message.isAd).then((anyAd) => {
-      applyAdState(tabId, anyAd);
-      setTabState(tabId, {
-        site: message.site,
-        isAd: anyAd,
-        detail: message.detail,
-        ts: message.ts,
-      });
-    });
-
-    // The initial "no ad yet" report on every page load would flood the log.
-    if (!(message.detail && message.detail.initial && !message.isAd)) {
-      appendLog({
-        site: message.site,
-        isAd: message.isAd,
-        detail: message.detail,
-        ts: message.ts,
-      });
+    if (!isExtensionPage(sender) || !validTabId(message.tabId) || typeof message.muted !== "boolean") {
+      return false;
     }
-    return;
-  }
-
-  if (message.type === "DIAG_RESULT" && sender.tab) {
-    updateStorage("local", "diagnostic", (d) => ({
-      ...(d || {}),
-      [`${sender.tab.id}:${sender.frameId}`]: message.snapshot,
-    }));
-    return;
+    setManualMute(message.tabId, message.muted).then((ok) => sendResponse({ ok }));
+    return true;
   }
 
   if (message.type === "GET_TAB_STATE") {
-    const tabId = message.tabId;
-    chrome.storage.session.get(["tabState"], ({ tabState }) => {
-      sendResponse({ state: (tabState && tabState[tabId]) || null });
+    if (!isExtensionPage(sender) || !validTabId(message.tabId)) return false;
+    storageGet("session", ["tabState"]).then(({ tabState }) => {
+      sendResponse({ state: (tabState && tabState[message.tabId]) || null });
     });
-    return true; // keep the message channel open for the async sendResponse
+    return true;
   }
+
+  return false;
 });
 
-chrome.tabs.onRemoved.addListener((tabId) => {
+api.tabs.onRemoved.addListener((tabId) => {
   clearTabState(tabId);
   trackFrameAdState(tabId, -1, false);
-  markMutedByUs(tabId, false);
-  setFlag("manualMuted", tabId, false);
+  setTabFlag("mutedByUs", tabId, false);
+  setTabFlag("manualMuted", tabId, false);
 });
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  // Streaming SPAs (Peacock, Disney+, etc.) rewrite the URL via the History
-  // API on almost every click/overlay without actually reloading the page,
-  // which still fires this listener. The content script is still alive in
-  // that case, so only react when the tab moved to a different site, which
-  // is the real signal that the page (and its content script) went away.
-  if (!changeInfo.url) return;
-  const newKey = siteKeyForUrl(changeInfo.url);
-  chrome.storage.session.get(["tabState"], ({ tabState }) => {
-    const current = tabState && tabState[tabId];
-    if (!current || current.site === newKey) return;
-    clearTabState(tabId);
-    updateStorage("session", "adFrames", (all) => {
-      if (!all || !all[tabId]) return undefined;
-      const next = { ...all };
-      delete next[tabId];
-      return next;
-    });
-    applyAdState(tabId, false);
+api.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
+  if (!changeInfo || typeof changeInfo.url !== "string") return;
+  const newSite = siteKeyForUrl(changeInfo.url);
+  const { tabState } = await storageGet("session", ["tabState"]);
+  const current = tabState && tabState[tabId];
+  if (!current || current.site === newSite) return;
+
+  await clearTabState(tabId);
+  await updateStorage("session", "adFrames", (all) => {
+    if (!all || !all[tabId]) return undefined;
+    const next = { ...all };
+    delete next[tabId];
+    return next;
   });
+  await applyAdState(tabId, false);
 });
 
-chrome.commands.onCommand.addListener((command) => {
+api.commands.onCommand.addListener((command) => {
   if (command !== "toggle-mute") return;
-  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    const tab = tabs[0];
-    if (!tab) return;
-    setManualMute(tab.id, !tab.mutedInfo?.muted);
+  api.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+    void api.runtime.lastError;
+    const tab = tabs && tabs[0];
+    if (!tab || !validTabId(tab.id)) return;
+    setManualMute(tab.id, !(tab.mutedInfo && tab.mutedInfo.muted));
   });
 });

@@ -1,6 +1,8 @@
+// Popup UI. Local extension APIs only; page-controlled values are rendered
+// with textContent, never as HTML.
+const api = globalThis.browser || globalThis.chrome;
 const siteCheckboxes = document.querySelectorAll("[data-site]");
 const debugToggle = document.getElementById("debugToggle");
-const autoSkipToggle = document.getElementById("autoSkipToggle");
 const manualToggle = document.getElementById("manualToggle");
 const logEl = document.getElementById("log");
 const statusChip = document.getElementById("statusChip");
@@ -8,150 +10,143 @@ const statusHeadline = document.getElementById("statusHeadline");
 const statusSub = document.getElementById("statusSub");
 
 const SITE_LABELS = {
-  youtube: "YouTube",
   hulu: "Hulu",
   disneyplus: "Disney+",
   peacock: "Peacock",
-  hbomax: "Max / HBO Max",
+  max: "Max / HBO Max",
+  netflix: "Netflix",
+  primevideo: "Prime Video",
 };
 
 let activeTabId = null;
 
-function renderStatus(tab, tabState) {
-  statusChip.classList.remove("status--ad", "status--show", "status--unknown");
+function callApi(fn, ...args) {
+  return new Promise((resolve) => {
+    try {
+      const result = fn(...args, (value) => {
+        void api.runtime.lastError;
+        resolve(value);
+      });
+      if (result && typeof result.then === "function") {
+        result.then(resolve, () => resolve(undefined));
+      }
+    } catch (e) {
+      resolve(undefined);
+    }
+  });
+}
 
-  if (!tabState) {
+function renderStatus(tabState) {
+  statusChip.classList.remove("status--ad", "status--show", "status--unknown");
+  if (!tabState || !SITE_LABELS[tabState.site]) {
     statusChip.classList.add("status--unknown");
     statusHeadline.textContent = "Not on a supported site";
-    statusSub.textContent = "Open YouTube, Hulu, Disney+, Peacock, or Max";
+    statusSub.textContent = "Open Hulu, Disney+, Peacock, Max, Netflix, or Prime Video";
     return;
   }
-
-  const label = SITE_LABELS[tabState.site] || tabState.site;
-  if (tabState.isAd) {
-    statusChip.classList.add("status--ad");
-    statusHeadline.textContent = "Ad break — muted";
-  } else {
-    statusChip.classList.add("status--show");
-    statusHeadline.textContent = "Playing — sound on";
-  }
-  statusSub.textContent = label;
+  statusChip.classList.add(tabState.isAd ? "status--ad" : "status--show");
+  statusHeadline.textContent = tabState.isAd ? "Ad break, muted" : "Playing, sound on";
+  statusSub.textContent = SITE_LABELS[tabState.site];
 }
 
 function renderManualButton(tab) {
-  const muted = !!tab?.mutedInfo?.muted;
+  const muted = !!(tab && tab.mutedInfo && tab.mutedInfo.muted);
   manualToggle.textContent = muted ? "Unmute this tab" : "Mute this tab";
+  manualToggle.dataset.muted = muted ? "true" : "false";
 }
 
-function loadActiveTabAndStatus() {
-  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    const tab = tabs[0];
-    if (!tab) return;
-    activeTabId = tab.id;
-    renderManualButton(tab);
-
-    chrome.runtime.sendMessage({ type: "GET_TAB_STATE", tabId: tab.id }, (response) => {
-      renderStatus(tab, response?.state || null);
-    });
+async function loadActiveTabAndStatus() {
+  const tabs = await callApi(api.tabs.query.bind(api.tabs), {
+    active: true,
+    currentWindow: true,
   });
-}
-
-function loadSettings() {
-  chrome.storage.local.get(["enabledSites", "debug", "autoSkipYoutube", "adMuteLog"], (data) => {
-    const enabledSites = data.enabledSites || {};
-    siteCheckboxes.forEach((cb) => {
-      const site = cb.dataset.site;
-      cb.checked = enabledSites[site] !== false;
-    });
-    debugToggle.checked = !!data.debug;
-    autoSkipToggle.checked = data.autoSkipYoutube !== false;
-    renderLog(data.adMuteLog || []);
+  const tab = tabs && tabs[0];
+  if (!tab || !Number.isInteger(tab.id)) {
+    renderStatus(null);
+    return;
+  }
+  activeTabId = tab.id;
+  renderManualButton(tab);
+  const response = await callApi(api.runtime.sendMessage.bind(api.runtime), {
+    type: "GET_TAB_STATE",
+    tabId: tab.id,
   });
+  renderStatus(response && response.state);
 }
 
 function renderLog(entries) {
-  logEl.innerHTML = "";
-  if (!entries.length) {
+  logEl.replaceChildren();
+  const safeEntries = (Array.isArray(entries) ? entries : [])
+    .filter((entry) => entry && SITE_LABELS[entry.site] && Number.isFinite(entry.ts))
+    .slice(-50)
+    .reverse();
+  if (!safeEntries.length) {
     const empty = document.createElement("div");
     empty.className = "log-empty";
     empty.textContent = "No activity yet.";
     logEl.appendChild(empty);
     return;
   }
-  entries
-    .slice()
-    .reverse()
-    .forEach((entry) => {
-      const div = document.createElement("div");
-      div.className = `log-entry ${entry.isAd ? "ad-on" : "ad-off"}`;
-      const time = new Date(entry.ts).toLocaleTimeString();
-      const label = SITE_LABELS[entry.site] || entry.site;
-      div.textContent = `${time}  ${label} — ${entry.isAd ? "muted" : "unmuted"}`;
-      logEl.appendChild(div);
-    });
+  for (const entry of safeEntries) {
+    const div = document.createElement("div");
+    div.className = `log-entry ${entry.isAd ? "ad-on" : "ad-off"}`;
+    const time = new Date(entry.ts).toLocaleTimeString();
+    div.textContent = `${time}  ${SITE_LABELS[entry.site]} — ${entry.isAd ? "muted" : "unmuted"}`;
+    logEl.appendChild(div);
+  }
 }
 
-siteCheckboxes.forEach((cb) => {
-  cb.addEventListener("change", () => {
-    chrome.storage.local.get(["enabledSites"], ({ enabledSites }) => {
-      const updated = { ...(enabledSites || {}), [cb.dataset.site]: cb.checked };
-      chrome.storage.local.set({ enabledSites: updated });
-    });
+async function loadSettings() {
+  const data = (await callApi(api.storage.local.get.bind(api.storage.local), [
+    "enabledSites",
+    "debug",
+    "adMuteLog",
+  ])) || {};
+  const enabledSites = data.enabledSites || {};
+  siteCheckboxes.forEach((checkbox) => {
+    checkbox.checked = enabledSites[checkbox.dataset.site] !== false;
+  });
+  debugToggle.checked = !!data.debug;
+  renderLog(data.adMuteLog || []);
+}
+
+siteCheckboxes.forEach((checkbox) => {
+  checkbox.addEventListener("change", async () => {
+    const data = (await callApi(api.storage.local.get.bind(api.storage.local), ["enabledSites"])) || {};
+    const enabledSites = { ...(data.enabledSites || {}) };
+    // Remove legacy or unsupported keys whenever settings are saved.
+    for (const key of Object.keys(enabledSites)) {
+      if (!SITE_LABELS[key]) delete enabledSites[key];
+    }
+    enabledSites[checkbox.dataset.site] = checkbox.checked;
+    await callApi(api.storage.local.set.bind(api.storage.local), { enabledSites });
   });
 });
 
 debugToggle.addEventListener("change", () => {
-  chrome.storage.local.set({ debug: debugToggle.checked });
+  callApi(api.storage.local.set.bind(api.storage.local), { debug: debugToggle.checked });
 });
 
-autoSkipToggle.addEventListener("change", () => {
-  chrome.storage.local.set({ autoSkipYoutube: autoSkipToggle.checked });
-});
-
-document.getElementById("diagButton").addEventListener("click", (event) => {
-  const button = event.currentTarget;
-  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    const tab = tabs[0];
-    if (!tab) return;
-    chrome.storage.local.remove("diagnostic", () => {
-      // Delivered to every frame in the tab; each replies via the background.
-      chrome.tabs.sendMessage(tab.id, { type: "DIAGNOSE" }, () => void chrome.runtime.lastError);
-      setTimeout(() => {
-        chrome.storage.local.get(["diagnostic"], async ({ diagnostic }) => {
-          const text = JSON.stringify(diagnostic || "no content script responded", null, 1);
-          try {
-            await navigator.clipboard.writeText(text);
-            button.textContent = "Copied to clipboard";
-          } catch (e) {
-            button.textContent = "Copy failed";
-          }
-        });
-      }, 900);
-    });
+manualToggle.addEventListener("click", async () => {
+  if (!Number.isInteger(activeTabId)) return;
+  const nextMuted = manualToggle.dataset.muted !== "true";
+  const response = await callApi(api.runtime.sendMessage.bind(api.runtime), {
+    type: "MANUAL_MUTE",
+    tabId: activeTabId,
+    muted: nextMuted,
   });
+  if (response && response.ok) {
+    renderManualButton({ mutedInfo: { muted: nextMuted } });
+  }
 });
 
-manualToggle.addEventListener("click", () => {
-  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    const tab = tabs[0];
-    if (!tab) return;
-    const nextMuted = !tab.mutedInfo?.muted;
-    chrome.runtime.sendMessage({ type: "MANUAL_MUTE", tabId: tab.id, muted: nextMuted }, () => {
-      void chrome.runtime.lastError;
-      renderManualButton({ mutedInfo: { muted: nextMuted } });
-    });
-  });
-});
-
-chrome.storage.onChanged.addListener((changes, areaName) => {
+api.storage.onChanged.addListener((changes, areaName) => {
   if (areaName === "local" && changes.adMuteLog) {
     renderLog(changes.adMuteLog.newValue || []);
   }
-  if (areaName === "session" && changes.tabState && activeTabId != null) {
-    const newState = changes.tabState.newValue?.[activeTabId] || null;
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      renderStatus(tabs[0], newState);
-    });
+  if (areaName === "session" && changes.tabState && activeTabId !== null) {
+    const tabState = changes.tabState.newValue || {};
+    renderStatus(tabState[activeTabId] || null);
   }
 });
 

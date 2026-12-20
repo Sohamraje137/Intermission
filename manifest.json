@@ -1,18 +1,28 @@
 {
   "manifest_version": 3,
   "name": "Intermission",
-  "version": "0.2.0",
-  "description": "Mutes the tab when a streaming show cuts to an ad break, then unmutes when the show resumes.",
-  "homepage_url": "https://github.com/JackF-22/Intermission",
-  "permissions": ["tabs", "storage", "commands", "debugger"],
+  "version": "0.3.0",
+  "description": "Mutes streaming ad breaks locally, then restores sound when the show resumes.",
+  "homepage_url": "https://github.com/Sohamraje137/Intermission",
+  "permissions": [
+    "tabs",
+    "storage",
+    "commands"
+  ],
   "host_permissions": [
-    "*://*.youtube.com/*",
     "*://*.hulu.com/*",
     "*://*.disneyplus.com/*",
     "*://*.peacocktv.com/*",
     "*://*.max.com/*",
-    "*://*.hbomax.com/*"
+    "*://*.hbomax.com/*",
+    "*://*.netflix.com/*",
+    "*://*.primevideo.com/*",
+    "*://*.amazon.com/gp/video/*",
+    "*://*.amazon.com/Amazon-Video/*"
   ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+  },
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -34,37 +44,86 @@
   },
   "commands": {
     "toggle-mute": {
-      "suggested_key": { "default": "Ctrl+Shift+M", "mac": "Command+Shift+M" },
+      "suggested_key": {
+        "default": "Ctrl+Shift+M",
+        "mac": "Command+Shift+M"
+      },
       "description": "Manually toggle mute on the active tab"
     }
   },
   "content_scripts": [
     {
-      "matches": ["*://*.youtube.com/*"],
-      "js": ["content/common.js", "content/youtube.js"],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": ["*://*.hulu.com/*"],
-      "js": ["content/common.js", "content/adHeuristics.js", "content/hulu.js"],
+      "matches": [
+        "*://*.hulu.com/*"
+      ],
+      "js": [
+        "content/common.js",
+        "content/adHeuristics.js",
+        "content/hulu.js"
+      ],
       "all_frames": true,
       "run_at": "document_idle"
     },
     {
-      "matches": ["*://*.disneyplus.com/*"],
-      "js": ["content/common.js", "content/adHeuristics.js", "content/disneyplus.js"],
+      "matches": [
+        "*://*.disneyplus.com/*"
+      ],
+      "js": [
+        "content/common.js",
+        "content/adHeuristics.js",
+        "content/disneyplus.js"
+      ],
       "all_frames": true,
       "run_at": "document_idle"
     },
     {
-      "matches": ["*://*.peacocktv.com/*"],
-      "js": ["content/common.js", "content/adHeuristics.js", "content/peacock.js"],
+      "matches": [
+        "*://*.peacocktv.com/*"
+      ],
+      "js": [
+        "content/common.js",
+        "content/adHeuristics.js",
+        "content/peacock.js"
+      ],
       "all_frames": true,
       "run_at": "document_idle"
     },
     {
-      "matches": ["*://*.max.com/*", "*://*.hbomax.com/*"],
-      "js": ["content/common.js", "content/adHeuristics.js", "content/hbomax.js"],
+      "matches": [
+        "*://*.max.com/*",
+        "*://*.hbomax.com/*"
+      ],
+      "js": [
+        "content/common.js",
+        "content/adHeuristics.js",
+        "content/hbomax.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.netflix.com/*"
+      ],
+      "js": [
+        "content/common.js",
+        "content/adHeuristics.js",
+        "content/netflix.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.primevideo.com/*",
+        "*://*.amazon.com/gp/video/*",
+        "*://*.amazon.com/Amazon-Video/*"
+      ],
+      "js": [
+        "content/common.js",
+        "content/adHeuristics.js",
+        "content/primevideo.js"
+      ],
       "all_frames": true,
       "run_at": "document_idle"
     }

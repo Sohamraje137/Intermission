@@ -1,10 +1,14 @@
-// Max / HBO Max: site-specific signals only. The shared text patterns and class/test-id
-// token detection live in adHeuristics.js. Selectors here are best-effort
-// guesses (the player markup is minified and changes); turn on "debug" in the
-// popup and watch the console during a real ad break to see which signals fire.
+// Max / HBO Max: explicit ad test ids and labels plus shared heuristics.
 (function () {
-  window.IntermissionHeuristics.start("hbomax", {
-    selectors: ['[data-testid^="ad-"]', '[data-testid$="-ad"]'],
+  window.IntermissionHeuristics.start("max", {
+    selectors: [
+      '[data-testid="ad-badge"]',
+      '[data-testid="ad-countdown"]',
+      '[data-testid^="ad-"]',
+      '[data-testid$="-ad"]',
+      '[aria-label^="Ad "]',
+      '[aria-label^="Advertisement"]',
+    ],
     iframeHints: ["doubleclick.net", "imasdk.googleapis.com", "freewheel", "fwmrm.net"],
   });
 })();
