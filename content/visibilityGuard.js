@@ -5,13 +5,9 @@
 // only those visibility/focus signals. It has no extension APIs, makes no
 // network calls, reads no page data, and does not click, seek, or skip ads.
 (function () {
-  if (window.__intermissionVisibilityGuard) return;
-  Object.defineProperty(window, "__intermissionVisibilityGuard", {
-    value: true,
-    configurable: false,
-    enumerable: false,
-    writable: false,
-  });
+  // Do not leave a named marker on window. The guard still changes page
+  // visibility behavior, so its effects can be inferred, but page code and
+  // cookies cannot read this script or extension storage from here.
 
   const blockedDocumentEvents = new Set(["visibilitychange", "webkitvisibilitychange"]);
   const blockedWindowEvents = new Set(["blur", "focusout"]);
@@ -31,7 +27,7 @@
     }
   }
 
-  for (const target of [Document.prototype, document]) {
+  for (const target of [Document.prototype]) {
     defineVisible(target, "hidden", false);
     defineVisible(target, "visibilityState", "visible");
     defineVisible(target, "webkitHidden", false);
