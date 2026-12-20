@@ -1,7 +1,8 @@
 # Intermission build logic
 
 Intermission is a local-only Safari web extension for macOS. It does not block
-ads, remove ads, click buttons, seek, or change playback speed. It infers when
+ads, remove ads, click buttons, or seek. Playback speed changes only when the
+experimental fast-forward toggle is explicitly enabled. It infers when
 an ad break is playing from the streaming player's own page UI, mutes the tab
 and video element, keeps the player from pausing only because the Safari tab
 is hidden, then restores sound when the show resumes.
@@ -408,9 +409,10 @@ Possible approaches:
    the local-only security model, and is much more likely to break playback or
    violate service terms.
 
-Recommendation: keep Intermission as mute plus background playback. If
-fast-forward is ever tested, make it an explicit opt-in experiment, default
-off, limited to playback-rate changes during detected ads, with immediate
-restore on ad end, site disable, navigation, and failsafe timeout. Do not add
-seeking, synthetic trusted clicks, debugger permission, request blocking, or
-manifest rewriting.
+Implemented experiment: the popup Advanced section has **Fast-forward ads
+(experimental)**, default off. When enabled, `content/common.js` sets detected
+ad video elements to 4x, reapplies every 250 ms while the ad state is active,
+and restores the prior playback rate on ad end, site disable, setting disable,
+page hide, and failsafe timeout. It does not seek, click, use debugger
+permission, block requests, or rewrite manifests. Live behavior still depends
+on each player: some may clamp or reset playback rate.

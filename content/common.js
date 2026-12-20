@@ -5,7 +5,8 @@
   const api = globalThis.browser || globalThis.chrome;
   const HOST = location.hostname;
   const IS_TOP = window.top === window;
-  const settings = { enabledSites: {}, debug: false };
+  const settings = { enabledSites: {}, debug: false, fastForwardAds: false };
+  const FAST_FORWARD_RATE = 4;
   const readyCallbacks = [];
   const changeListeners = [];
   let ready = false;
@@ -14,6 +15,7 @@
   // We remember each element's prior mute state and only restore elements we
   // muted ourselves, so a user's own mute is never undone by an ad ending.
   const locallyMuted = new WeakMap();
+  const priorPlaybackRates = new WeakMap();
   let localMuteActive = false;
   let localMuteTimer = null;
 
@@ -31,6 +33,7 @@
       settings.enabledSites = stored.enabledSites;
     }
     if (stored.debug !== undefined) settings.debug = !!stored.debug;
+    if (stored.fastForwardAds !== undefined) settings.fastForwardAds = !!stored.fastForwardAds;
   }
 
   function finishReady() {
@@ -40,7 +43,7 @@
   }
 
   try {
-    const maybePromise = api.storage.local.get(["enabledSites", "debug"], (stored) => {
+    const maybePromise = api.storage.local.get(["enabledSites", "debug", "fastForwardAds"], (stored) => {
       applyStored(stored || {});
       finishReady();
     });
@@ -55,6 +58,7 @@
       const next = {};
       if (changes.enabledSites) next.enabledSites = changes.enabledSites.newValue || {};
       if (changes.debug) next.debug = changes.debug.newValue;
+      if (changes.fastForwardAds) next.fastForwardAds = changes.fastForwardAds.newValue;
       applyStored(next);
       changeListeners.forEach((cb) => cb());
     });
@@ -116,11 +120,32 @@
     return [...videos];
   }
 
+  function restorePlaybackRate(video) {
+    if (!priorPlaybackRates.has(video)) return;
+    const priorRate = priorPlaybackRates.get(video);
+    // Restore only if the player/user has not chosen another rate since we
+    // applied fast-forward.
+    if (Math.abs(video.playbackRate - FAST_FORWARD_RATE) < 0.01) {
+      video.playbackRate = priorRate;
+    }
+    priorPlaybackRates.delete(video);
+  }
+
   function applyLocalMute() {
     if (!localMuteActive) return;
     for (const video of collectVideos()) {
       if (!locallyMuted.has(video)) locallyMuted.set(video, !!video.muted);
       if (!video.muted) video.muted = true;
+      if (settings.fastForwardAds) {
+        if (!priorPlaybackRates.has(video)) {
+          priorPlaybackRates.set(video, video.playbackRate || 1);
+        }
+        if (Math.abs(video.playbackRate - FAST_FORWARD_RATE) >= 0.01) {
+          video.playbackRate = FAST_FORWARD_RATE;
+        }
+      } else {
+        restorePlaybackRate(video);
+      }
     }
   }
 
@@ -133,10 +158,11 @@
     if (localMuteActive) {
       applyLocalMute();
       // Some players swap or unmute the element during an ad break.
-      localMuteTimer = setInterval(applyLocalMute, 500);
+      localMuteTimer = setInterval(applyLocalMute, 250);
       return;
     }
     for (const video of collectVideos()) {
+      restorePlaybackRate(video);
       if (locallyMuted.has(video)) {
         video.muted = locallyMuted.get(video);
         locallyMuted.delete(video);

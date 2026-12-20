@@ -55,6 +55,17 @@ test("site detector files exist for every supported service", () => {
   }
 });
 
+test("ad fast-forward is opt-in and restores playback rate", () => {
+  const common = readFileSync(new URL("../content/common.js", import.meta.url), "utf8");
+  const background = readFileSync(new URL("../background.js", import.meta.url), "utf8");
+  const popup = readFileSync(new URL("../popup/popup.js", import.meta.url), "utf8");
+  assert.match(common, /fastForwardAds: false/);
+  assert.match(common, /FAST_FORWARD_RATE = 4/);
+  assert.match(common, /restorePlaybackRate/);
+  assert.match(background, /values\.fastForwardAds = false/);
+  assert.match(popup, /fastForwardToggle/);
+});
+
 test("security gate passes", () => {
   const output = execFileSync(process.execPath, ["scripts/security-check.mjs"], {
     cwd: new URL("..", import.meta.url),

@@ -3,6 +3,7 @@
 const api = globalThis.browser || globalThis.chrome;
 const siteCheckboxes = document.querySelectorAll("[data-site]");
 const debugToggle = document.getElementById("debugToggle");
+const fastForwardToggle = document.getElementById("fastForwardToggle");
 const manualToggle = document.getElementById("manualToggle");
 const logEl = document.getElementById("log");
 const statusChip = document.getElementById("statusChip");
@@ -100,6 +101,7 @@ async function loadSettings() {
   const data = (await callApi(api.storage.local.get.bind(api.storage.local), [
     "enabledSites",
     "debug",
+    "fastForwardAds",
     "adMuteLog",
   ])) || {};
   const enabledSites = data.enabledSites || {};
@@ -107,6 +109,7 @@ async function loadSettings() {
     checkbox.checked = enabledSites[checkbox.dataset.site] !== false;
   });
   debugToggle.checked = !!data.debug;
+  fastForwardToggle.checked = !!data.fastForwardAds;
   renderLog(data.adMuteLog || []);
 }
 
@@ -120,6 +123,12 @@ siteCheckboxes.forEach((checkbox) => {
     }
     enabledSites[checkbox.dataset.site] = checkbox.checked;
     await callApi(api.storage.local.set.bind(api.storage.local), { enabledSites });
+  });
+});
+
+fastForwardToggle.addEventListener("change", () => {
+  callApi(api.storage.local.set.bind(api.storage.local), {
+    fastForwardAds: fastForwardToggle.checked,
   });
 });
 

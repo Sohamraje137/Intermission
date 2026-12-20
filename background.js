@@ -139,7 +139,7 @@ function cleanDetail(detail) {
 }
 
 api.runtime.onInstalled.addListener(async () => {
-  const stored = await storageGet("local", ["enabledSites", "debug"]);
+  const stored = await storageGet("local", ["enabledSites", "debug", "fastForwardAds"]);
   const enabledSites = { ...(stored.enabledSites || {}) };
   let changed = false;
 
@@ -164,6 +164,7 @@ api.runtime.onInstalled.addListener(async () => {
   const values = {};
   if (changed || !stored.enabledSites) values.enabledSites = enabledSites;
   if (stored.debug === undefined) values.debug = false;
+  if (stored.fastForwardAds === undefined) values.fastForwardAds = false;
   if (Object.keys(values).length) await storageSet("local", values);
 });
 

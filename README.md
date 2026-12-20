@@ -1,6 +1,6 @@
 # Intermission
 
-Intermission is a local-only browser extension that mutes streaming ad breaks and restores sound when the show resumes. It does not block ads, skip ads, click buttons, or change playback speed.
+Intermission is a local-only browser extension that mutes streaming ad breaks and restores sound when the show resumes. It does not block ads, skip ads, or click buttons. An experimental fast-forward toggle is off by default.
 
 Supported sites:
 
@@ -37,7 +37,7 @@ Each site has a small detector config in `content/`. The shared detector in `con
 
 Muting uses the browser tab mute API when available and also mutes video elements in the frame as a Safari fallback. Only elements muted by Intermission are restored.
 
-A small main-world guard runs at document start on supported sites so players do not pause ads just because the Safari tab is hidden or unfocused. It only neutralizes visibility and window-focus signals; it has no extension APIs, makes no network calls, reads no page data, and does not click, seek, or skip ads.
+An opt-in experimental toggle can set detected ad video playback to 4x and restores the prior rate when the ad ends. A small main-world guard runs at document start on supported sites so players do not pause ads just because the Safari tab is hidden or unfocused. It only neutralizes visibility and window-focus signals; it has no extension APIs, makes no network calls, reads no page data, and does not click, seek, or skip ads.
 
 Streaming players change their DOM often, so selectors may need maintenance. Debug logging in the popup prints signal types and scores only; it does not print page text or URLs.
 
