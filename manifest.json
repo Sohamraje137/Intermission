@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Intermission",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Mutes streaming ad breaks locally, then restores sound when the show resumes.",
   "homepage_url": "https://github.com/Sohamraje137/Intermission",
   "permissions": [
@@ -52,6 +52,25 @@
     }
   },
   "content_scripts": [
+    {
+      "matches": [
+        "*://*.hulu.com/*",
+        "*://*.disneyplus.com/*",
+        "*://*.peacocktv.com/*",
+        "*://*.max.com/*",
+        "*://*.hbomax.com/*",
+        "*://*.netflix.com/*",
+        "*://*.primevideo.com/*",
+        "*://*.amazon.com/gp/video/*",
+        "*://*.amazon.com/Amazon-Video/*"
+      ],
+      "js": [
+        "content/visibilityGuard.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
     {
       "matches": [
         "*://*.hulu.com/*"

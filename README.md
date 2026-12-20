@@ -37,6 +37,8 @@ Each site has a small detector config in `content/`. The shared detector in `con
 
 Muting uses the browser tab mute API when available and also mutes video elements in the frame as a Safari fallback. Only elements muted by Intermission are restored.
 
+A small main-world guard runs at document start on supported sites so players do not pause ads just because the Safari tab is hidden or unfocused. It only neutralizes visibility and window-focus signals; it has no extension APIs, makes no network calls, reads no page data, and does not click, seek, or skip ads.
+
 Streaming players change their DOM often, so selectors may need maintenance. Debug logging in the popup prints signal types and scores only; it does not print page text or URLs.
 
 ## Run locally in Safari on Mac

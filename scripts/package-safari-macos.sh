@@ -38,7 +38,7 @@ cp "$ROOT/background.js" "$EXT_DIR/background.js"
 cp "$ROOT/popup/popup.html" "$ROOT/popup/popup.css" "$ROOT/popup/popup.js" "$EXT_DIR/popup/"
 cp "$ROOT/docs/privacy.html" "$EXT_DIR/docs/privacy.html"
 
-for file in common.js adHeuristics.js hulu.js disneyplus.js peacock.js hbomax.js netflix.js primevideo.js; do
+for file in visibilityGuard.js common.js adHeuristics.js hulu.js disneyplus.js peacock.js hbomax.js netflix.js primevideo.js; do
   cp "$ROOT/content/$file" "$EXT_DIR/content/$file"
 done
 

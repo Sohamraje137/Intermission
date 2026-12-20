@@ -28,6 +28,20 @@ test("removed unsafe features stay removed", () => {
   assert.equal(popup.includes("clipboard"), false);
 });
 
+test("background playback guard is main-world and document-start", () => {
+  const guard = manifest.content_scripts.find((script) =>
+    script.js.includes("content/visibilityGuard.js")
+  );
+  assert.ok(guard);
+  assert.equal(guard.world, "MAIN");
+  assert.equal(guard.run_at, "document_start");
+  assert.equal(guard.all_frames, true);
+  assert.deepEqual(guard.matches, manifest.host_permissions);
+  const source = readFileSync(new URL("../content/visibilityGuard.js", import.meta.url), "utf8");
+  assert.match(source, /visibilityState/);
+  assert.equal(source.includes("fetch("), false);
+});
+
 test("site detector files exist for every supported service", () => {
   for (const file of [
     "hulu.js",
