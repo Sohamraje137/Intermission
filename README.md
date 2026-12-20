@@ -57,7 +57,7 @@ For a persistent local app build with Xcode:
 sh scripts/package-safari-macos.sh --xcode
 ```
 
-Full steps are in `docs/safari-macos-local.md`. The generated Xcode project should be reviewed like code: no extra entitlements, no network code in the native wrapper, and no third-party dependencies.
+Full steps are in `docs/safari-macos-local.md`. The full build logic is in `docs/build-logic.md`. The generated Xcode project should be reviewed like code: no extra entitlements, no network code in the native wrapper, and no third-party dependencies.
 
 ## Origin
 
