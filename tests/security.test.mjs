@@ -39,6 +39,9 @@ test("background playback guard is main-world and document-start", () => {
   assert.deepEqual(guard.matches, manifest.host_permissions);
   const source = readFileSync(new URL("../content/visibilityGuard.js", import.meta.url), "utf8");
   assert.match(source, /visibilityState/);
+  assert.match(source, /requestAnimationFrame/);
+  assert.match(source, /requestVideoFrameCallback/);
+  assert.match(source, /mouseleave/);
   assert.equal(source.includes("fetch("), false);
 });
 
